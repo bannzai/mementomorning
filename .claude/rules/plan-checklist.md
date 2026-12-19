@@ -26,7 +26,7 @@ Plan mode では、以下のチェックリストから変更対象に該当す�
 - [ ] SwiftData モデルの変更は `.claude/rules/swiftdata-guidelines.md` / `.claude/rules/coding-rules-entity.md` に準拠している
 
 ### 動作確認（UI・挙動に変更がある場合）
-- [ ] AGENTS.md の「検証方法」に従い、/ios-simulator 経由 (simtunnel) のシミュレータで動作確認する（アラーム発火の確認方法も同セクションに従う）
+- [ ] AGENTS.md の「検証方法」に従い、/ios-simulator 経由のシミュレータで動作確認する（アラーム発火の確認方法も同セクションに従う）
 - [ ] UI 変更はスクリーンショットで描画を確認してから完了報告する
 
 ### 共通
