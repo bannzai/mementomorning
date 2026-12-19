@@ -18,7 +18,7 @@
 - ユニットテスト・シミュレータビルド: xcodebuild (ログは ./tmp/build.log に保存し、全文を warning / error で検査する)
 - 動作確認 (UI・挙動): `/ios-simulator` skill を起点にする
   - simtunnel (GitHub Actions の macOS runner 上のリモート iOS Simulator) を使う時: caller workflow は `.github/workflows/simulator-session.yml`
-  - Maestro E2E・XCUITest と、`xcrun simctl` が検証の本体である手順は simtunnel では実行できない。ios-simulator skill の `scripts/decide-route.sh` にはそれぞれ `--reason maestro`・`--reason xcuitest`・`--reason simctl` で申告する。経路は decide-route.sh の出力 (ROUTE) に従い、ROUTE=local の時は `/sim-manager` (`sim-boot`) で simulator を用意する
+  - Maestro E2E・XCUITest と、`xcrun simctl` が検証の本体である手順は simtunnel では実行できない。ios-simulator skill の `scripts/decide-route.sh` にはそれぞれ `--reason maestro`・`--reason xcuitest`・`--reason simctl` で申告する。経路は decide-route.sh の出力 (ROUTE・NEXT) に従い、ROUTE=local の時は NEXT に従って `/sim-manager` (`sim-boot`) で simulator を用意する
 - アラーム発火の確認は「1〜2分後のアラーム」で行う。発火判定は画面表示で行う (シミュレータは sound `.default` だと鳴らない癖がある)
 - 課金 (商品の価格・購入・復元) の確認: Debug ビルドは既定で RevenueCat Test Store の API key を使う (Config.xcconfig) ため、ペイウォールの価格表示・購入・復元は simulator でそのまま検証できる (simtunnel を含む。購入は SDK がモーダルでシミュレートし、StoreKit を通らない)
   - CLI から検査する (経路の判定では decide-route.sh に `--reason storekit` を申告する): `xcodebuild -project MementoMorning.xcodeproj -scheme MementoMorning -only-testing:MementoMorningTests/StoreKitConfigurationTests -destination 'platform=iOS Simulator,id=<UDID>' test` (SKTestSession が `MementoMorning.storekit` を読み、3 商品の価格・年額のみの 7 日間無料トライアル・購入による entitlement 付与まで検査する)。destination の runtime は iOS 26.2 以下にする (iOS 26.5 の simulator は StoreKit Testing が機能せず、テストが skip される)
