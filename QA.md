@@ -9,13 +9,13 @@ last_verified_at: 2026-09-01
 
 ## 対象環境
 
-- ローカルの iOS Simulator (iOS 26+)。バックエンドなし・データはローカルの SwiftData のみ (documents/PROJECT.md)
+- iOS Simulator (iOS 26+)。バックエンドなし・データはローカルの SwiftData のみ (documents/PROJECT.md)
 - 課金は RevenueCat。Debug ビルドは Test Store キーが既定 (Config.xcconfig) のため、課金フロー (価格表示・購入・復元) は simulator (simtunnel 含む) でそのまま検証できる (AGENTS.md「検証方法」)。実ストア相当 (StoreKit) の確認だけ Sandbox / StoreKit Configuration で行い、課金状態の作り込みは開発者メニューの「プレミアムを強制 (上書き)」を第一候補にする (.claude/rules/debug-menu-for-verification.md)
 
 ## 起動方法
 
 - ユニットテスト・シミュレータビルド: xcodebuild (ログは ./tmp/build.log に保存し、全文を warning / error で検査する。CLAUDE.md「検証方法」)
-- 動作確認は `/ios-simulator` skill を起点にする。本リポジトリは public のため simtunnel (リモート iOS Simulator。caller workflow: .github/workflows/simulator-session.yml) を優先し、Maestro / XCUITest / `xcrun simctl` が必要な時だけローカル sim-boot (`/sim-manager`) に倒す
+- 動作確認は `/ios-simulator` skill を起点にする。どのマシンで動かすかはユーザー設定に従い、このリポジトリに固有の入口 (simtunnel の caller workflow・simtunnel で実行できない手順) は AGENTS.md「検証方法」に従う
 
 ## ログイン方法
 
