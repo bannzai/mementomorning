@@ -97,7 +97,6 @@ fastlane ディレクトリ名への変換 (en → en-US) は `appstore_screensh
 
 ## 注意事項
 
-- UITest は simtunnel では実行できないため、simtunnel では生成できない (CLAUDE.md「検証方法」)。
-  iPhone Duo の姿勢の切り替えはローカルの Mac 限定 (上の Device Hub の手順)
+- UITest は simtunnel では実行できないため、simtunnel では生成できない (CLAUDE.md「検証方法」)
 - 複数 worktree で同時に生成する時は `DESTINATION_SIM_NAME` で専用シミュレータ名を渡して分離する (専用名は 1 機種分にしか付けられないため、`-d` で 1 機種に絞って実行する。`duo-outer,duo-inner` は同じ機種なので一緒に指定できる)
 - 生成した画像は `apply_variant.sh` で `fastlane/screenshots/{locale}/` に配置し、git にコミットする (Focus は別リポジトリ管理だが、本プロジェクトは同一リポジトリで管理する)
