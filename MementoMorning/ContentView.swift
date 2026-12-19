@@ -4,7 +4,7 @@ import SwiftData
 
 /// 起動直後に表示するルート画面 (ホーム)。
 /// 基準日 (今日の 0 時) を保持し、日付を跨いで foreground 復帰した時はクエリごと作り直して翌朝の状態に追従させる。
-/// 回答が 7 件に達したら「七つの朝」、以降 30 件ごとに「一ヶ月の手紙」を表示する。
+/// 回答が 7 件に達したら「七つの朝」、以降 30 件ごとに「一ヶ月の手紙」、90 件に達したら「問い直し」を表示する。
 struct ContentView: View {
     /// RootView が朝の問い (fullScreenCover) や夜の振り返り (sheet) を提示中かどうか。
     /// 共有を促すダイアログ (issue #74) はホームが前面にある時にだけ出すため、提示中は出さず閉じた後に判定し直す
@@ -34,6 +34,10 @@ struct ContentView: View {
     @AppStorage(.debugPremiumOverride) private var debugPremiumOverride = false
     /// fullScreenCover に渡した手紙の通数を、表示が閉じるまで固定する。
     @State private var oneMonthLetterPresentation: OneMonthLetterPresentation?
+    /// 90 日の節目「問い直し」を表示済みかどうか。初回インストール時は未表示のため false から始める
+    @AppStorage(.isQuestionRevisitMilestonePresented) private var isQuestionRevisitMilestonePresented = false
+    /// 90 日の節目「問い直し」を表示中かどうか
+    @State private var isQuestionRevisitPagePresented = false
     /// 前回のプロセス終了で中断された動画文字起こしは、プロセス起動時に一度だけ回収する。
     @State private var hasRecoveredInterruptedVideoTranscriptions = false
 
@@ -45,6 +49,7 @@ struct ContentView: View {
                 isCoveredByOtherScreen: isRootModalPresented
                     || isSevenMorningsPagePresented
                     || oneMonthLetterPresentation != nil
+                    || isQuestionRevisitPagePresented
             )
                 // 基準日が変わったら @Query の predicate を組み直すため view ごと作り直す
                 .id(today)
@@ -63,9 +68,17 @@ struct ContentView: View {
             // 手紙の表示中に待機していた 7 日の節目を先に提示し、その対象がなければ次の未読手紙を提示する。
             presentSevenMorningsIfNeeded()
             // プレミアムユーザーが複数の未読手紙を持つ場合は、閉じた後に次の 1 通を判定する。
+            // 未読の手紙が無ければ、その中で 90 日の節目「問い直し」を判定する (提示順は 7 日 → 30 日 → 90 日)
             presentOneMonthLetterIfNeeded()
         }) { presentation in
             OneMonthLetterPage(milestoneNumber: presentation.milestoneNumber)
+        }
+        .fullScreenCover(isPresented: $isQuestionRevisitPagePresented, onDismiss: {
+            // 問い直しの表示中に待機していた 7 日・30 日の節目があれば、閉じた後に先頭から提示し直す
+            presentSevenMorningsIfNeeded()
+            presentOneMonthLetterIfNeeded()
+        }) {
+            QuestionRevisitPage()
         }
         .onAppear {
             if !hasRecoveredInterruptedVideoTranscriptions {
@@ -91,6 +104,9 @@ struct ContentView: View {
         .onChange(of: lastPresentedOneMonthLetterNumber) { _, _ in
             presentOneMonthLetterIfNeeded()
         }
+        .onChange(of: isQuestionRevisitMilestonePresented) { _, _ in
+            presentOneMonthLetterIfNeeded()
+        }
         .onChange(of: premiumEntitlementActive) { _, _ in
             presentOneMonthLetterIfNeeded()
         }
@@ -110,7 +126,7 @@ struct ContentView: View {
     private func presentSevenMorningsIfNeeded() {
         // ユニットテストは TEST_HOST で実アプリをホスト起動するため、テスト中に節目画面の表示とフラグの書き込みが走らないようここで打ち切る
         if isUnitTest { return }
-        guard !isRootModalPresented, oneMonthLetterPresentation == nil else { return }
+        guard !isRootModalPresented, oneMonthLetterPresentation == nil, !isQuestionRevisitPagePresented else { return }
         if shouldPresentSevenMorningsMilestone(
             answerCount: sevenMorningsAnswers.count,
             isPresented: isSevenMorningsMilestonePresented
@@ -120,6 +136,7 @@ struct ContentView: View {
     }
 
     /// 回答が次の 30 件単位へ達していて課金条件も満たすなら、その通数の手紙を全画面表示する。
+    /// 未読の手紙が無ければ、続けて 90 日の節目「問い直し」を判定する (提示順は 7 日 → 30 日 → 90 日)。
     private func presentOneMonthLetterIfNeeded(answerCount: Int? = nil) {
         if isUnitTest || isSnapshotUITest || isPreview { return }
         // 初期表示・保存通知・課金状態変更のどの経路でも、未表示の 7 日節目を先に提示する。
@@ -134,12 +151,19 @@ struct ContentView: View {
         guard !isRootModalPresented,
               !isSevenMorningsPagePresented,
               oneMonthLetterPresentation == nil,
-              let milestoneNumber = nextOneMonthLetterNumber(
-                  answerCount: answerCount ?? oneMonthLetterAnswerCount,
-                  lastPresentedNumber: lastPresentedOneMonthLetterNumber,
-                  isPremium: PremiumEntitlement.isPremium
-              ),
-              let answers = try? modelContext.fetch(oneMonthLetterAnswersDescriptor(milestoneNumber: milestoneNumber)),
+              !isQuestionRevisitPagePresented
+        else {
+            return
+        }
+        guard let milestoneNumber = nextOneMonthLetterNumber(
+            answerCount: answerCount ?? oneMonthLetterAnswerCount,
+            lastPresentedNumber: lastPresentedOneMonthLetterNumber,
+            isPremium: PremiumEntitlement.isPremium
+        ) else {
+            presentQuestionRevisitIfNeeded(answerCount: answerCount ?? oneMonthLetterAnswerCount)
+            return
+        }
+        guard let answers = try? modelContext.fetch(oneMonthLetterAnswersDescriptor(milestoneNumber: milestoneNumber)),
               isOneMonthLetterReady(
                   answerCount: answers.count,
                   videoTranscriptionStatuses: answers.map(\.videoTranscriptionStatus)
@@ -148,6 +172,26 @@ struct ContentView: View {
             return
         }
         oneMonthLetterPresentation = OneMonthLetterPresentation(milestoneNumber: milestoneNumber)
+    }
+
+    /// 回答が 90 件に達していて未表示かつプレミアムなら、「問い直し」を全画面表示する。
+    /// 呼び出し側 (presentOneMonthLetterIfNeeded) が未読の手紙が無いことと他のモーダルが出ていないことを確認済みのため、
+    /// ここでは 90 日の条件と 1 件目・90 件目の文字起こしの完了だけを見る
+    private func presentQuestionRevisitIfNeeded(answerCount: Int) {
+        guard shouldPresentQuestionRevisitMilestone(
+                  answerCount: answerCount,
+                  isPresented: isQuestionRevisitMilestonePresented,
+                  isPremium: PremiumEntitlement.isPremium
+              ),
+              let firstAnswer = try? modelContext.fetch(questionRevisitAnswerDescriptor(number: 1)).first,
+              let ninetiethAnswer = try? modelContext.fetch(questionRevisitAnswerDescriptor(number: questionRevisitMilestoneAnswerCount)).first,
+              isQuestionRevisitReady(
+                  videoTranscriptionStatuses: [firstAnswer.videoTranscriptionStatus, ninetiethAnswer.videoTranscriptionStatus]
+              )
+        else {
+            return
+        }
+        isQuestionRevisitPagePresented = true
     }
 
     /// 回答本文を全件保持せず、「一ヶ月の手紙」の到達判定に必要な件数だけを更新する。
@@ -184,6 +228,8 @@ private struct HomeContent: View {
     @AppStorage(.isSevenMorningsMilestonePresented) private var isSevenMorningsMilestonePresented = false
     /// 30 日の節目が同時に成立した時、共有ダイアログより「一ヶ月の手紙」を優先するために参照する。
     @AppStorage(.lastPresentedOneMonthLetterNumber) private var lastPresentedOneMonthLetterNumber = 0
+    /// 90 日の節目が同時に成立した時、共有ダイアログより「問い直し」を優先するために参照する。
+    @AppStorage(.isQuestionRevisitMilestonePresented) private var isQuestionRevisitMilestonePresented = false
     /// 直近の再スケジュールで発生したエラー。Rescheduler が書き込み、成功時に削除される。
     /// トグル切替の失敗 (画面は OFF なのにアラームが残る等) をホーム上でも可視化する
     @AppStorage(.lastRescheduleError) private var lastRescheduleError: String?
@@ -318,6 +364,11 @@ private struct HomeContent: View {
            ) {
             return
         }
+        if shouldPresentQuestionRevisitMilestone(
+            answerCount: currentAnswerCount,
+            isPresented: isQuestionRevisitMilestonePresented,
+            isPremium: PremiumEntitlement.isPremium
+        ) { return }
         guard shouldPresentSharePrompt(
             todayAnswerText: todayAnswers.first?.text,
             placeholderText: videoAnswerPlaceholderText,
@@ -345,32 +396,40 @@ private struct HomeContent: View {
                         .foregroundStyle(Color.warmWhite)
                 }
                 .buttonStyle(.plain)
-                if alarmSetting.isEnabled {
-                    TimelineView(.everyMinute) { context in
-                        let remainingMinutes = Int(
-                            nextOccurrence(
-                                hour: alarmSetting.hour,
-                                minute: alarmSetting.minute,
-                                now: context.date,
-                                calendar: .current
-                            ).timeIntervalSince(context.date) / 60
-                        )
-                        // ja: あと %lld 時間 %lld 分 · 時刻をタップして変更
-                        Text("In \(remainingMinutes / 60) hr \(remainingMinutes % 60) min · Tap the time to change")
-                            .font(.system(size: 12))
-                            .tracking(0.96)
-                            .foregroundStyle(Color.warmWhite.opacity(0.4))
-                    }
-                } else {
-                    // OFF 中はアラームが 1 件もスケジュールされないため、発火予定があるかのようなカウントダウンは出さない
-                    // ja: アラームはオフ · 時刻をタップして変更
-                    Text("Alarm is off · Tap the time to change")
+                // 残り時間と「次の朝が 1 日限定の OFF の対象か」は現在時刻で変わる (スキップした朝の発火時刻を過ぎると
+                // 次の朝が翌日へ進み ON に戻る) ため、小見出しとトグルをまとめて毎分再評価する (issue #182)
+                TimelineView(.everyMinute) { context in
+                    let isNextMorningEnabled = isNextMorningAlarmEnabled(now: context.date, alarmSetting: alarmSetting, calendar: .current)
+                    VStack(spacing: 8) {
+                        Group {
+                            if isNextMorningEnabled {
+                                let remainingMinutes = Int(
+                                    nextOccurrence(
+                                        hour: alarmSetting.hour,
+                                        minute: alarmSetting.minute,
+                                        now: context.date,
+                                        calendar: .current
+                                    ).timeIntervalSince(context.date) / 60
+                                )
+                                // ja: あと %lld 時間 %lld 分 · 時刻をタップして変更
+                                Text("In \(remainingMinutes / 60) hr \(remainingMinutes % 60) min · Tap the time to change")
+                            } else if alarmSetting.isEnabled {
+                                // 次の朝だけスキップ中。翌日以降は先行登録済みのため、永続の OFF と区別して 1 回限りであることを示す
+                                // ja: 次の朝だけオフ · 時刻をタップして変更
+                                Text("Off for the next morning only · Tap the time to change")
+                            } else {
+                                // OFF 中はアラームが 1 件もスケジュールされないため、発火予定があるかのようなカウントダウンは出さない
+                                // ja: アラームはオフ · 時刻をタップして変更
+                                Text("Alarm is off · Tap the time to change")
+                            }
+                        }
                         .font(.system(size: 12))
                         .tracking(0.96)
                         .foregroundStyle(Color.warmWhite.opacity(0.4))
+                        alarmToggle(alarmSetting: alarmSetting, isEnabled: isNextMorningEnabled)
+                            .padding(.top, 26)
+                    }
                 }
-                alarmToggle(alarmSetting: alarmSetting)
-                    .padding(.top, 26)
                 if let lastRescheduleError, !lastRescheduleError.isEmpty {
                     // エラーメッセージはそのまま表示する (加工しない)。エラーも低彩度で表現する (デザイントークン参照)
                     Text(lastRescheduleError)
@@ -400,27 +459,28 @@ private struct HomeContent: View {
         .padding(.top, 110)
     }
 
-    /// アラーム有効/無効のトグル (56×34 の pill。ON 背景は夜明け色 45%)
-    private func alarmToggle(alarmSetting: AlarmSetting) -> some View {
+    /// 次の朝のアラームのトグル (56×34 の pill。ON 背景は夜明け色 45%)。
+    /// isEnabled は次の朝の実効状態 (isNextMorningAlarmEnabled) で、設定の isEnabled そのものではない (issue #182)
+    private func alarmToggle(alarmSetting: AlarmSetting, isEnabled: Bool) -> some View {
         Button {
-            toggleAlarm(alarmSetting: alarmSetting)
+            toggleAlarm(alarmSetting: alarmSetting, isEnabled: isEnabled)
         } label: {
-            ZStack(alignment: alarmSetting.isEnabled ? .trailing : .leading) {
+            ZStack(alignment: isEnabled ? .trailing : .leading) {
                 Capsule()
-                    .fill(alarmSetting.isEnabled ? Color.alarmToggleOn : Color.warmWhite.opacity(0.14))
+                    .fill(isEnabled ? Color.alarmToggleOn : Color.warmWhite.opacity(0.14))
                 Circle()
                     .fill(Color.warmWhite)
                     .frame(width: 28, height: 28)
                     .padding(3)
             }
             .frame(width: 56, height: 34)
-            .animation(.easeInOut(duration: 0.3), value: alarmSetting.isEnabled)
+            .animation(.easeInOut(duration: 0.3), value: isEnabled)
         }
         .buttonStyle(.plain)
         // ja: アラーム
         .accessibilityLabel(String(localized: "Alarm"))
         .accessibilityValue(
-            alarmSetting.isEnabled
+            isEnabled
                 // ja: オン
                 ? Text("On")
                 // ja: オフ
@@ -536,10 +596,20 @@ private struct HomeContent: View {
         .padding(.bottom, 24)
     }
 
-    /// アラームの有効/無効を切り替えて再スケジュールする。
+    /// 次の朝のアラームのトグルを切り替えて再スケジュールする (issue #182)。
+    /// ON → OFF は設定を OFF にせず次の朝 1 回だけをスキップする (翌日以降の先行登録は残り、スキップした朝の発火時刻を
+    /// 過ぎると表示も自動で ON に戻る)。OFF → ON はスキップを解除し、設定画面で OFF にしていた場合もそのまま ON にする。
+    /// isEnabled は押した時点の表示状態 (ユーザーが見て操作した状態) で、スキップする朝は押した時刻から決め直す。
     /// 再スケジュールの失敗は Rescheduler が lastRescheduleError へ書き込み、@AppStorage 経由でトグル下に表示される
-    private func toggleAlarm(alarmSetting: AlarmSetting) {
-        alarmSetting.setIsEnabled(isEnabled: !alarmSetting.isEnabled)
+    private func toggleAlarm(alarmSetting: AlarmSetting, isEnabled: Bool) {
+        if isEnabled {
+            alarmSetting.setSkippedDate(
+                skippedDate: nextMorningDate(hour: alarmSetting.hour, minute: alarmSetting.minute, now: .now, calendar: .current)
+            )
+        } else {
+            alarmSetting.setSkippedDate(skippedDate: nil)
+            alarmSetting.setIsEnabled(isEnabled: true)
+        }
         do {
             try modelContext.save()
         } catch {
